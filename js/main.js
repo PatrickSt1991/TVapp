@@ -62,16 +62,21 @@ document.addEventListener('DOMContentLoaded', function() {
             banner.id = 'channelBanner';
             // Sized to the title, not the full width of the screen, so it no longer covers subtitles or
             // a channel's own on-screen overlays (e.g. news tickers).
+            // Font sizes are tuned for a 1920x1080 canvas viewed from a couch (issue #2): 30px read
+            // fine on a monitor but is uncomfortably small on a 55-65" panel.
             banner.style.position = 'absolute';
             banner.style.bottom = '8%';
             banner.style.left = '40px';
             banner.style.maxWidth = '80%';
             banner.style.backgroundColor = 'rgba(0, 0, 0, 0.75)';
             banner.style.color = 'white';
-            banner.style.fontSize = '30px';
+            banner.style.fontSize = '48px';
+            banner.style.lineHeight = '1.2';
+            banner.style.fontWeight = '600';
             banner.style.fontFamily = 'Helvetica Neue, sans-serif';
-            banner.style.padding = '8px 22px';
-            banner.style.borderRadius = '8px';
+            banner.style.padding = '14px 32px';
+            banner.style.borderRadius = '10px';
+            banner.style.textShadow = '0 2px 4px rgba(0, 0, 0, 0.8)';
             banner.style.boxSizing = 'border-box';
             banner.style.zIndex = '1000';
             document.body.appendChild(banner);
@@ -96,11 +101,12 @@ document.addEventListener('DOMContentLoaded', function() {
             'display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);';
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:#1f1f1f;color:#ffffff;padding:32px 44px;border-radius:14px;' +
-            'font-family:Helvetica Neue, sans-serif;font-size:30px;text-align:center;' +
-            'box-shadow:0 8px 28px rgba(0,0,0,0.55);max-width:70%;';
+        box.style.cssText = 'background:#1f1f1f;color:#ffffff;padding:44px 60px;border-radius:16px;' +
+            'font-family:Helvetica Neue, sans-serif;font-size:52px;font-weight:600;line-height:1.25;' +
+            'text-align:center;box-shadow:0 8px 28px rgba(0,0,0,0.55);max-width:80%;';
         box.innerHTML = 'Are you sure you want to exit TVapp?' +
-            '<div style="margin-top:18px;font-size:20px;opacity:0.75;">OK / Enter to exit &nbsp;·&nbsp; Back to cancel</div>';
+            '<div style="margin-top:26px;font-size:34px;font-weight:400;opacity:0.85;">' +
+            'OK / Enter to exit &nbsp;·&nbsp; Back to cancel</div>';
 
         overlay.appendChild(box);
         document.body.appendChild(overlay);

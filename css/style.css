@@ -67,8 +67,8 @@ video::-webkit-media-controls-fullscreen-button {
     background-color: rgba(0, 0, 0, 0.7); /* Semi-transparent black */
     color: white;
     text-align: center;
-    padding: 10px;
-    font-size: 16px;
+    padding: 14px;
+    font-size: 34px;
     display: none; /* Hidden by default */
     z-index: 1000; /* Ensure it’s on top of other content */
   }
