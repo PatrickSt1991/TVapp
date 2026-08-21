@@ -1,0 +1,211 @@
+name: Build TVapp WGT
+
+on:
+  workflow_dispatch:
+  # On a PR the job only builds + uploads the artifact — the commit-back and
+  # release steps below are gated on main.
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'config.xml'
+      - 'css/**'
+      - 'js/**'
+      - 'images/**'
+      - 'icon.png'
+      - 'noun-live-tv-3548799.png'
+      - '.github/workflows/build-wgt.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'config.xml'
+      - 'css/**'
+      - 'js/**'
+      - 'images/**'
+      - 'icon.png'
+      - 'noun-live-tv-3548799.png'
+      - '.github/workflows/build-wgt.yml'
+
+permissions:
+  contents: write
+
+env:
+  TIZEN_STUDIO_VER: 5.5
+  PROFILE:          TVapp
+  CERT_PASSWORD:    1234
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+
+      - name: Install required packages
+        run: sudo apt-get install -y expect libxml2-utils
+
+      - name: Download Tizen Studio CLI
+        run: |
+          curl -sSLo tizen-installer \
+            "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
+
+      - name: Install Tizen Studio
+        run: |
+          chmod +x tizen-installer
+          ./tizen-installer --accept-license "${GITHUB_WORKSPACE}/tizen-studio"
+          rm tizen-installer
+
+      - name: Create author certificate + security profile
+        run: |
+          TIZEN="${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin/tizen"
+          DATA_DIR="${GITHUB_WORKSPACE}/tizen-studio-data"
+
+          $TIZEN certificate \
+              -a TVapp -p ${CERT_PASSWORD} \
+              -c US -s California -ct SanFrancisco \
+              -o TVapp -n TVapp-Author \
+              -e dev@example.org \
+              -f tvappAuthor
+
+          $TIZEN security-profiles add \
+              -n ${PROFILE} \
+              -a "${DATA_DIR}/keystore/author/tvappAuthor.p12" \
+              -p ${CERT_PASSWORD}
+
+          $TIZEN cli-config "profiles.path=${DATA_DIR}/profile/profiles.xml"
+
+      - name: Patch profiles.xml with passwords
+        # The CLI leaves passwords blank or pointed at .pwd files that don't
+        # exist on the runner — substitute literal passwords so signing works
+        # non-interactively.
+        run: |
+          DATA_DIR="${GITHUB_WORKSPACE}/tizen-studio-data"
+          PROFILES="${DATA_DIR}/profile/profiles.xml"
+
+          sed -i "s|${DATA_DIR}/keystore/author/tvappAuthor.pwd|${CERT_PASSWORD}|g" "$PROFILES"
+          sed -i "s|${DATA_DIR}/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.pwd|tizenpkcs12passfordsigner|g" "$PROFILES"
+          sed -i 's|password=""|password="tizenpkcs12passfordsigner"|g' "$PROFILES"
+
+      - name: Stage app sources
+        # The repo root also holds the README, the guide screenshots and the
+        # previous TVapp.wgt — copy only what belongs inside the widget.
+        run: |
+          mkdir -p build
+          cp index.html config.xml icon.png noun-live-tv-3548799.png build/
+          cp -r css js images build/
+          find build -type f | sort
+
+      - name: Validate + build web app
+        run: |
+          TIZEN="${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin/tizen"
+          # build-web prepares .buildResult/ with the bundle to sign
+          $TIZEN build-web -- "${GITHUB_WORKSPACE}/build"
+
+      - name: Sign + package WGT (non-interactive via expect)
+        run: |
+          cat > package.exp << 'EOF'
+          #!/usr/bin/expect -f
+          set timeout 300
+          spawn $env(GITHUB_WORKSPACE)/tizen-studio/tools/ide/bin/tizen package -t wgt -s $env(PROFILE) -- $env(GITHUB_WORKSPACE)/build/.buildResult
+          expect {
+            "Author password:"        { send "$env(CERT_PASSWORD)\r"; exp_continue }
+            "Save author password"    { send "n\r"; exp_continue }
+            "Distributor1 password:"  { send "tizenpkcs12passfordsigner\r"; exp_continue }
+            "Save distributor1 password" { send "n\r"; exp_continue }
+            eof
+          }
+          EOF
+          chmod +x package.exp
+          ./package.exp
+
+          # Move the signed wgt out of the build result
+          mkdir -p release
+          mv build/.buildResult/*.wgt release/TVapp.wgt
+          unzip -l release/TVapp.wgt
+          ls -lh release/
+
+      - name: Compute version + date tags
+        id: meta
+        run: |
+          VERSION=$(xmllint --xpath 'string(/*/@version)' config.xml)
+          DATE_TAG=$(date +'%Y%m%d-%H%M')
+          DATE_PRETTY=$(date +'%Y-%m-%d %H:%M UTC')
+          {
+            echo "version=$VERSION"
+            echo "date_tag=$DATE_TAG"
+            echo "date_pretty=$DATE_PRETTY"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact (per-run)
+        uses: actions/upload-artifact@v5
+        with:
+          name: tvapp-${{ steps.meta.outputs.date_tag }}
+          path: release/TVapp.wgt
+
+      - name: Commit rebuilt TVapp.wgt to the repo root
+        # Apps2Samsung serves this app as a `direct` package straight from
+        # raw.githubusercontent.com/.../main/TVapp.wgt, so the committed binary has
+        # to track the sources. The push filter above ignores TVapp.wgt, so this
+        # commit cannot retrigger the workflow.
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cp release/TVapp.wgt TVapp.wgt
+          if git diff --quiet -- TVapp.wgt; then
+            echo "TVapp.wgt unchanged — nothing to commit."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add TVapp.wgt
+          git commit -m "CI: rebuild TVapp.wgt (v${{ steps.meta.outputs.version }}, ${{ steps.meta.outputs.date_tag }})"
+          git push
+
+      - name: Create GitHub Release
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: 'v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.date_tag }}'
+          name:    'TVapp v${{ steps.meta.outputs.version }} — ${{ steps.meta.outputs.date_pretty }}'
+          files:   release/*.wgt
+          body: |
+            # TVapp — Tizen Web App (community fork)
+
+            Built ${{ steps.meta.outputs.date_pretty }} by GitHub Actions.
+
+            ## Install
+
+            1. Enable Developer Mode on your TV (`Apps → 1 2 3 4 5 → Developer Mode = ON`,
+               set Host PC IP to your machine).
+
+            2. **Choose your installation method:**
+              ### ✅ Easy — via Apps2Samsung (recommended)
+              Download and install automatically through [Apps2Samsung](https://apps2samsung.madebypatrick.nl/):
+              - Open the app, select **Tizen Community** as the release channel
+              - Pick **TVapp (Fixed)** and follow the on-screen steps
+
+              > Apps2Samsung handles signing, sideloading **and injecting your own channel list** for you.
+
+              ---
+
+              ### 🔧 Manual — download & sideload yourself
+              > ⚠️ The `.wgt` in this release is signed with a generic CI cert and **will not match your TV's DUID**.
+              > You must re-sign it with your own Samsung distributor certificate first.
+              > It also ships the placeholder channel list from `js/main.js` — edit that before packaging.
+
+              **Re-sign:**
+                ```bash
+                  tizen package -t wgt -s YourProfile -- /path/to/TVapp.wgt
+                ```
+              *(Use Tizen Studio's Certificate Manager to create/select `YourProfile`)*
+
+              **Install:**
+                ```bash
+                  sdb connect <tv-ip>
+                  sdb install TVapp.wgt
+                ```
+
+            ## What's in this build
+            - All sources at the matching commit
+            - Output: `TVapp.wgt`
+          draft:      false
+          prerelease: false
